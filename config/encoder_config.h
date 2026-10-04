@@ -3,24 +3,13 @@
 #include <windows.h>
 #include <string>
 
-enum class PresetType {
-    HighQualityH264 = 0,
-    HighQualityHEVC,
-    HighQualityAV1,
-    YouTube,
-    Editing,
-    Transparent,
-    LegacyLossless,
-    PNGSequence,
-    Custom,
-    LegacyUtVideo
-};
-
 struct EncoderConfig {
-    PresetType preset = PresetType::HighQualityH264;
+    static const int kConfigVersion = 2;
+
     std::wstring format = L"h264";
-    std::wstring backend = L"auto";
-    int crf = 18;
+    std::wstring backend = L"gpu";
+    std::wstring bitrate_mode = L"vbr";
+    int bitrate_mbps = 15;
     bool audio_enabled = true;
     bool alpha_enabled = false;
     std::wstring alpha_format = L"prores4444";
@@ -30,10 +19,11 @@ struct EncoderConfig {
     std::wstring colorspace = L"bt709";
     std::wstring color_range = L"tv";
 
-    bool gop_auto = true;
-    int gop_size = 250;
-    int b_frames = 3;
-    int lookahead = 0;
+    bool keyframe_enabled = false;
+    int keyframe_distance = 250;
+    int compression_level = 5;
+    std::wstring exr_compression = L"zip";
+    double dwa_level = 45.0;
 
     std::wstring container = L"mp4";
     bool merge_audio = true;
@@ -42,18 +32,17 @@ struct EncoderConfig {
     int ui_language = 0;
 
     static std::wstring GetDefaultIniPath();
+    static std::wstring GetConfigDirectory();
     static std::wstring GetLogDirectoryPath();
     static std::wstring ResolveExecutable(const std::wstring& name, const std::wstring& customPath);
-    static int MaxQuality(const std::wstring& format);
     static std::wstring NormalizeChroma(std::wstring value);
     int ResolvedLanguage() const;
-    void ApplyPreset(PresetType type);
     void ValidateAndCorrect();
     std::wstring EffectiveFormat() const;
     bool IsImageSequence() const;
     bool IsProRes() const;
     bool UsesYuv() const;
-    bool UsesQuality() const;
+    bool UsesBitrate() const;
     bool UsesHardwareBackend() const;
     bool Load(const std::wstring& path = L"");
     bool Save(const std::wstring& path = L"") const;

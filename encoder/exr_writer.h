@@ -10,4 +10,6 @@ bool WriteExrFrame(const std::wstring& path,
                    long stride,
                    const std::wstring& pixfmt,
                    bool bottomUp,
-                   bool withAlpha);
+                   bool withAlpha,
+                   const std::wstring& compression,
+                   double dwaLevel);

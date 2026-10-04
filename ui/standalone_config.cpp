@@ -5,6 +5,7 @@
 #include "property_dialog.h"
 #include "../config/encoder_config.h"
 #include "../encoder/encoder_controller.h"
+#include "../config/templates.h"
 
 HINSTANCE g_hInst = NULL;
 
@@ -75,7 +76,7 @@ namespace {
             EncoderConfig video;
             video.ui_language = 2;
             video.ffmpeg_path = config.ffmpeg_path;
-            video.ApplyPreset(PresetType::HighQualityH264);
+            ApplyTemplate(video, GetBuiltinTemplates().front().settings);
             std::wstring message;
             bool ok = EncoderController::RunEncoderTest(video, message);
             log += L"Video test: " + message + L"\r\n";
@@ -100,8 +101,47 @@ namespace {
     }
 }
 
+namespace {
+    bool TryDeleteAvi(const std::wstring& path) {
+        if (DeleteFileW(path.c_str())) return true;
+        DWORD err = GetLastError();
+        return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
+    }
+
+    int RunAviCleanup() {
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (!argv) return 1;
+        if (argc < 4) {
+            LocalFree(argv);
+            return 1;
+        }
+        DWORD pid = static_cast<DWORD>(wcstoul(argv[2], NULL, 10));
+        std::wstring path = argv[3];
+        LocalFree(argv);
+        if (path.size() < 5 || _wcsicmp(path.c_str() + path.size() - 4, L".avi") != 0) return 1;
+
+        HANDLE owner = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : NULL;
+        for (;;) {
+            if (TryDeleteAvi(path)) break;
+            if (!owner || WaitForSingleObject(owner, 250) == WAIT_OBJECT_0) {
+                for (int i = 0; i < 40 && !TryDeleteAvi(path); ++i) {
+                    Sleep(250);
+                }
+                break;
+            }
+        }
+        if (owner) CloseHandle(owner);
+        return 0;
+    }
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_hInst = hInstance;
+
+    if (lpCmdLine && wcsncmp(lpCmdLine, L"--cleanup-avi", 13) == 0) {
+        return RunAviCleanup();
+    }
 
     if (lpCmdLine && wcsstr(lpCmdLine, L"--selftest")) {
         return RunSelfTest();

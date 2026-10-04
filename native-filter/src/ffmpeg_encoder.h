@@ -12,6 +12,7 @@
 
 #include "../../config/encoder_config.h"
 #include "../../encoder/encoder_controller.h"
+#include "intermediate_avi.h"
 
 DEFINE_GUID(CLSID_FFmpegEncoder,
     0xD79D43B2, 0xF005, 0x40A4, 0xBE, 0x18, 0xAF, 0xD1, 0x9C, 0x03, 0xE6, 0xE6);
@@ -34,6 +35,7 @@ public:
     HRESULT GetMediaType(int iPosition, CMediaType* pmt) override;
     HRESULT SetMediaType(PIN_DIRECTION direction, const CMediaType* pmt) override;
     HRESULT DecideBufferSize(IMemAllocator* pAlloc, ALLOCATOR_PROPERTIES* pProps) override;
+    HRESULT CompleteConnect(PIN_DIRECTION direction, IPin* pReceivePin) override;
     HRESULT StartStreaming() override;
     HRESULT StopStreaming() override;
     HRESULT Transform(IMediaSample* pIn, IMediaSample* pOut) override;
@@ -54,7 +56,6 @@ private:
 
     HRESULT StartFFmpeg();
     void    StopFFmpeg();
-    void    ResolveOutputPaths();
     HRESULT LaunchForFirstFrame(const BYTE* data, long cb);
     bool    AlphaChannelEmpty(const BYTE* data, long cb) const;
     void    PostProcessOutputs(bool aborted);
@@ -89,7 +90,7 @@ private:
     long    m_rowBytes = 0;
     std::vector<BYTE> m_repack;
 
-    std::wstring m_aviPath;
+    IntermediateAvi m_avi;
     MmdOutputInfo m_mmd;
     bool    m_completed = false;
     bool    m_launchPending = false;
@@ -98,7 +99,6 @@ private:
     bool    m_nativeFailed = false;
     std::atomic<bool> m_pipeFailed{false};
     bool    m_ffmpegMissing = false;
-    bool    m_aviDeletePending = false;
 
     long long m_framesReceived = 0;
     std::chrono::time_point<std::chrono::steady_clock> m_streamStartTime;

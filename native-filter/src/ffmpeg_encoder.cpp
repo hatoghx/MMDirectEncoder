@@ -21,17 +21,6 @@ namespace {
     const GUID kMmdRgb32 = {
         0x773C9AC0, 0x3274, 0x11D0,
         {0xB7, 0x24, 0x00, 0xAA, 0x00, 0x6C, 0x1A, 0x01}};
-
-    bool SafeDeleteFileWithRetry(const std::wstring& path, int maxRetries = 25, DWORD delayMs = 100) {
-        if (path.empty()) return true;
-        for (int i = 0; i < maxRetries; i++) {
-            if (!winutil::FileExists(path)) return true;
-            if (DeleteFileW(path.c_str())) return true;
-            if (GetLastError() == ERROR_FILE_NOT_FOUND) return true;
-            Sleep(delayMs);
-        }
-        return !winutil::FileExists(path);
-    }
 }
 
 DWORD WINAPI CFFmpegEncoder::StderrThreadProc(LPVOID param) {
@@ -64,9 +53,7 @@ CFFmpegEncoder::CFFmpegEncoder(LPUNKNOWN pUnk, HRESULT* phr)
 
 CFFmpegEncoder::~CFFmpegEncoder() {
     StopFFmpeg();
-    if (m_aviDeletePending && !m_aviPath.empty()) {
-        SafeDeleteFileWithRetry(m_aviPath, 5, 50);
-    }
+    m_avi.CleanupOnDestroy();
 }
 
 STDMETHODIMP CFFmpegEncoder::NonDelegatingQueryInterface(REFIID riid, void** ppv) {
@@ -270,31 +257,12 @@ HRESULT CFFmpegEncoder::DecideBufferSize(IMemAllocator* pAlloc, ALLOCATOR_PROPER
     return S_OK;
 }
 
-void CFFmpegEncoder::ResolveOutputPaths() {
-    m_aviPath.clear();
-    if (m_pGraph) {
-        IEnumFilters* enumerator = NULL;
-        if (SUCCEEDED(m_pGraph->EnumFilters(&enumerator)) && enumerator) {
-            IBaseFilter* filter = NULL;
-            while (enumerator->Next(1, &filter, NULL) == S_OK) {
-                IFileSinkFilter* sink = NULL;
-                if (SUCCEEDED(filter->QueryInterface(IID_IFileSinkFilter, reinterpret_cast<void**>(&sink))) && sink) {
-                    LPOLESTR path = NULL;
-                    if (SUCCEEDED(sink->GetCurFile(&path, NULL)) && path) {
-                        m_aviPath = path;
-                        CoTaskMemFree(path);
-                        sink->Release();
-                        filter->Release();
-                        break;
-                    }
-                    sink->Release();
-                }
-                filter->Release();
-                filter = NULL;
-            }
-            enumerator->Release();
-        }
+HRESULT CFFmpegEncoder::CompleteConnect(PIN_DIRECTION direction, IPin* pReceivePin) {
+    HRESULT hr = CTransformFilter::CompleteConnect(direction, pReceivePin);
+    if (SUCCEEDED(hr) && direction == PINDIR_OUTPUT) {
+        m_avi.ReplaceFileWriter(m_pGraph, pReceivePin);
     }
+    return hr;
 }
 
 HRESULT CFFmpegEncoder::StartStreaming() {
@@ -315,15 +283,15 @@ HRESULT CFFmpegEncoder::StartStreaming() {
     m_nativeFailed = false;
     m_pipeFailed = false;
     m_ffmpegMissing = false;
-    m_aviDeletePending = false;
     m_framesReceived = 0;
     m_stderrBuffer.clear();
     m_plan = ExecutionPlan();
     m_streamStartTime = std::chrono::steady_clock::now();
 
     m_config.Load();
-    ResolveOutputPaths();
+    m_avi.Resolve(m_pGraph);
     m_mmd = ReadMmdOutputInfo(m_frameDur);
+    m_avi.TryEarlyDelete();
     m_launchPending = true;
     m_started = true;
     return S_OK;
@@ -333,10 +301,9 @@ HRESULT CFFmpegEncoder::StopStreaming() {
     if (!m_started) return S_OK;
     bool aborted = !m_eosReceived;
     StopFFmpeg();
+    m_avi.DeleteBeforePostProcess();
     PostProcessOutputs(aborted);
-    if (!m_aviPath.empty() && !SafeDeleteFileWithRetry(m_aviPath)) {
-        m_aviDeletePending = true;
-    }
+    m_avi.DeleteAfterPostProcess();
     m_started = false;
     m_launchPending = false;
     return S_OK;
@@ -448,7 +415,7 @@ HRESULT CFFmpegEncoder::LaunchForFirstFrame(const BYTE* data, long cb) {
         m_alphaIgnored = true;
     }
     m_plan = EncoderController::PrepareExecutionPlan(m_config, m_width, m_height, m_frameDur,
-                                                     inputPixFmt, m_bottomUp, m_aviPath, m_mmd);
+                                                     inputPixFmt, m_bottomUp, m_avi.Path(), m_mmd);
     std::wstring ffmpeg = EncoderConfig::ResolveExecutable(L"ffmpeg", m_config.ffmpeg_path);
     m_ffmpegMissing = !winutil::FileExists(ffmpeg);
     if (m_ffmpegMissing) {
@@ -484,6 +451,7 @@ void CFFmpegEncoder::PostProcessOutputs(bool aborted) {
     double elapsed = std::chrono::duration<double>(endTime - m_streamStartTime).count();
     DWORD exitCode = m_completed ? 0 : 1;
     std::wstring logDir = EncoderConfig::GetLogDirectoryPath();
+    m_plan.intermediate_avi = m_avi.Describe();
 
     int lang = m_config.ResolvedLanguage();
     auto tr =[lang](const std::wstring& ja, const std::wstring& en) -> std::wstring {
@@ -520,7 +488,7 @@ void CFFmpegEncoder::PostProcessOutputs(bool aborted) {
     if (!winutil::FileExists(m_plan.primary_output_path)) {
         EncoderController::WriteExportLog(logDir, m_plan, m_mmd, m_width, m_height, m_framesReceived, exitCode, elapsed,
                                           L"Failed: output file not found", m_stderrBuffer);
-        if (m_aviPath.empty()) {
+        if (m_avi.Path().empty()) {
             NotifyProblem(tr(L"MMD から保存先を取得できなかったため、出力できませんでした。\n対処: MMD の「AVIファイルに出力」をもう一度やり直してください。",
                              L"The destination could not be obtained from MMD, so nothing was exported.\nWhat to do: run MMD's AVI export again."));
             return;
@@ -536,12 +504,12 @@ void CFFmpegEncoder::PostProcessOutputs(bool aborted) {
     if (m_plan.is_image_sequence && m_plan.sequence_renumber) {
         if (!EncoderController::RenumberSequence(m_plan, m_framesReceived)) {
             result = L"Succeeded: some frames could not be renamed";
-            problem = tr(L"連番の一部を改名できませんでした。",
+            problem = tr(L"シーケンスの一部を改名できませんでした。",
                          L"Some frames of the sequence could not be renamed.");
         }
     }
 
-    bool aviExists = winutil::FileExists(m_aviPath);
+    bool aviExists = !m_avi.Redirected() && winutil::FileExists(m_avi.Path());
     bool wantAudio = m_config.audio_enabled && m_config.merge_audio && !m_plan.audio_codec.empty() &&
                      !(m_mmd.valid && !m_mmd.wave_enabled);
     bool audioOk = true;
@@ -549,8 +517,8 @@ void CFFmpegEncoder::PostProcessOutputs(bool aborted) {
     std::wstring audioSource;
     double audioOffset = 0.0;
     if (wantAudio) {
-        if (aviExists && EncoderController::HasAudioStream(ffmpeg, m_aviPath)) {
-            audioSource = m_aviPath;
+        if (aviExists && EncoderController::HasAudioStream(ffmpeg, m_avi.Path())) {
+            audioSource = m_avi.Path();
         } else if (m_mmd.valid && !m_mmd.wav_path.empty() && m_mmd.fps > 0.0) {
             audioSource = m_mmd.wav_path;
             audioOffset = static_cast<double>(m_mmd.start_frame) / m_mmd.fps;
@@ -565,7 +533,7 @@ void CFFmpegEncoder::PostProcessOutputs(bool aborted) {
         double fps = (m_mmd.valid && m_mmd.fps > 0.0) ? m_mmd.fps : ((m_frameDur > 0) ? 10000000.0 / static_cast<double>(m_frameDur) : 0.0);
         double duration = (fps > 0.0) ? static_cast<double>(m_framesReceived) / fps : 0.0;
         audioOk = EncoderController::MergeAudio(ffmpeg, m_plan.primary_output_path, audioSource, audioOffset, duration, m_plan.audio_codec, &mergeLog);
-        if (audioOk && audioSource != m_aviPath) {
+        if (audioOk && audioSource != m_avi.Path()) {
             result = L"Succeeded: audio taken from the MMD WAV file";
         }
         if (!mergeLog.empty()) {
@@ -675,13 +643,14 @@ HRESULT CFFmpegEncoder::ReceiveFrame(IMediaSample* pSample) {
     if (m_plan.native_exr && !m_plan.primary_output_path.empty()) {
         std::wstring framePath = EncoderController::SequenceFramePath(m_plan, m_plan.sequence_start + m_framesReceived);
         bool alpha = m_config.alpha_enabled && !m_alphaIgnored && m_bpp == 32;
-        if (!WriteExrFrame(framePath, pData, m_width, m_height, m_stride, m_pixfmt, m_bottomUp, alpha)) {
+        if (!WriteExrFrame(framePath, pData, m_width, m_height, m_stride, m_pixfmt, m_bottomUp, alpha, m_config.exr_compression, m_config.dwa_level)) {
             m_nativeFailed = true;
             return S_OK;
         }
     }
 
     m_framesReceived++;
+    m_avi.OnFrame(m_framesReceived);
     return DrainQueue();
 }
 

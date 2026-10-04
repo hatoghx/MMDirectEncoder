@@ -2,13 +2,16 @@
 
 #define IDI_APP_ICON                101
 #define IDD_ENCODER_CONFIG          1001
+#define IDD_TEMPLATE_MANAGER        1200
 
 #define IDC_TAB_MAIN                1002
-#define IDC_COMBO_PRESET            1003
+#define IDC_COMBO_TEMPLATE          1003
 #define IDC_COMBO_FORMAT            1004
 #define IDC_COMBO_BACKEND           1005
-#define IDC_EDIT_CRF                1007
-#define IDC_SPIN_CRF                1008
+#define IDC_EDIT_BITRATE            1007
+#define IDC_SPIN_BITRATE            1008
+#define IDC_RADIO_CBR               1009
+#define IDC_RADIO_VBR               1010
 
 #define IDC_CHECK_AUDIO             1017
 #define IDC_CHECK_ALPHA             1018
@@ -19,25 +22,41 @@
 #define IDC_COMBO_COLORSPACE        1022
 #define IDC_COMBO_COLOR_RANGE       1023
 
-#define IDC_CHECK_GOP_AUTO          1024
-#define IDC_EDIT_GOP                1025
-#define IDC_EDIT_BFRAMES            1026
-#define IDC_EDIT_LOOKAHEAD          1027
-
+#define IDC_CHECK_KEYFRAME          1024
+#define IDC_EDIT_KEYFRAME           1025
+#define IDC_COMBO_COMPRESSION       1027
+#define IDC_COMBO_EXR_COMPRESSION   1028
+#define IDC_EDIT_DWA_LEVEL          1029
 
 #define IDC_COMBO_LANGUAGE          1036
 #define IDC_BUTTON_TEST             1037
 #define IDC_BUTTON_OPEN_LOG         1038
+#define IDC_EDIT_TEMPLATE_NAME      1040
 
-#define IDC_STATIC_PRESET           1101
+#define IDC_STATIC_TEMPLATE         1101
 #define IDC_STATIC_FORMAT           1102
 #define IDC_STATIC_BACKEND          1103
-#define IDC_STATIC_QUALITY          1105
+#define IDC_STATIC_BITRATE_MODE     1105
+#define IDC_STATIC_BITRATE          1106
 #define IDC_STATIC_BIT_DEPTH        1109
 #define IDC_STATIC_CHROMA           1110
 #define IDC_STATIC_COLORSPACE       1111
 #define IDC_STATIC_COLOR_RANGE      1112
-#define IDC_STATIC_GOP              1113
-#define IDC_STATIC_BFRAMES          1114
-#define IDC_STATIC_LOOKAHEAD        1115
+#define IDC_STATIC_COMPRESSION      1115
+#define IDC_STATIC_COMPRESSION_NOTE 1116
+#define IDC_STATIC_EXR_COMPRESSION  1117
+#define IDC_STATIC_DWA_LEVEL        1118
 #define IDC_STATIC_LANGUAGE         1120
+
+#define IDC_GROUP_DEFAULTS          1201
+#define IDC_STATIC_DEFAULT_TEMPLATE 1202
+#define IDC_COMBO_DEFAULT_TEMPLATE  1203
+#define IDC_GROUP_SETTINGS          1204
+#define IDC_STATIC_TEMPLATE_NAME    1205
+#define IDC_COMBO_TEMPLATE_NAME     1206
+#define IDC_BUTTON_TEMPLATE_NEW     1207
+#define IDC_BUTTON_TEMPLATE_EDIT    1208
+#define IDC_BUTTON_TEMPLATE_DELETE  1209
+#define IDC_STATIC_TEMPLATE_SUMMARY 1210
+#define IDC_BUTTON_TEMPLATE_SAVEALL 1211
+#define IDC_BUTTON_TEMPLATE_LOAD    1212

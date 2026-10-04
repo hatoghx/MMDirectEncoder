@@ -5,21 +5,6 @@
 #include <vector>
 #include "../config/encoder_config.h"
 
-struct EncoderCapabilities {
-    bool has_nvidia = false;
-    bool has_intel = false;
-    bool has_amd = false;
-    bool nvenc_h264 = false;
-    bool nvenc_hevc = false;
-    bool nvenc_av1 = false;
-    bool qsv_h264 = false;
-    bool qsv_hevc = false;
-    bool qsv_av1 = false;
-    bool amf_h264 = false;
-    bool amf_hevc = false;
-    bool amf_av1 = false;
-};
-
 struct MmdOutputInfo {
     bool valid = false;
     int start_frame = 0;
@@ -32,6 +17,8 @@ struct MmdOutputInfo {
 struct ExecutionPlan {
     std::wstring chosen_codec;
     std::wstring chosen_backend;
+    std::wstring chosen_gpu;
+    std::wstring hw_init_args;
     bool fallback_occurred = false;
     std::wstring main_command;
     std::wstring primary_output_path;
@@ -44,6 +31,7 @@ struct ExecutionPlan {
     bool native_exr = false;
     std::wstring audio_codec;
     std::wstring input_rate;
+    std::wstring intermediate_avi;
 };
 
 class EncoderController {
@@ -55,13 +43,12 @@ public:
                              PROCESS_INFORMATION* pi);
     static void JoinReaderThread(HANDLE thread, DWORD timeoutMs);
 
-    static EncoderCapabilities ProbeCapabilities(const std::wstring& ffmpegPath);
-    static EncoderCapabilities GetCachedCapabilities(const std::wstring& ffmpegPath = L"", bool forceRefresh = false);
 
     static bool ExecuteCommand(const std::wstring& command, DWORD timeoutMs, std::string* outStderr = nullptr);
 
     static bool ProbeCodec(const std::wstring& ffmpegPath,
                            const std::wstring& codec,
+                           const std::wstring& initArgs,
                            const std::wstring& preset = L"",
                            const std::wstring& pixfmt = L"",
                            std::string* outError = nullptr);

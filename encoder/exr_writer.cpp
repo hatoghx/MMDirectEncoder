@@ -68,6 +68,21 @@ namespace {
     }
 }
 
+namespace {
+    Imf::Compression ExrCompressionType(const std::wstring& key) {
+        if (key == L"none") return Imf::NO_COMPRESSION;
+        if (key == L"rle") return Imf::RLE_COMPRESSION;
+        if (key == L"zips") return Imf::ZIPS_COMPRESSION;
+        if (key == L"piz") return Imf::PIZ_COMPRESSION;
+        if (key == L"pxr24") return Imf::PXR24_COMPRESSION;
+        if (key == L"b44") return Imf::B44_COMPRESSION;
+        if (key == L"b44a") return Imf::B44A_COMPRESSION;
+        if (key == L"dwaa") return Imf::DWAA_COMPRESSION;
+        if (key == L"dwab") return Imf::DWAB_COMPRESSION;
+        return Imf::ZIP_COMPRESSION;
+    }
+}
+
 bool WriteExrFrame(const std::wstring& path,
                    const BYTE* data,
                    int width,
@@ -75,7 +90,9 @@ bool WriteExrFrame(const std::wstring& path,
                    long stride,
                    const std::wstring& pixfmt,
                    bool bottomUp,
-                   bool withAlpha) {
+                   bool withAlpha,
+                   const std::wstring& compression,
+                   double dwaLevel) {
     if (!data || width <= 0 || height <= 0 || stride <= 0) return false;
     EnsureThreadPool();
     const Tables& tables = GetTables();
@@ -106,7 +123,8 @@ bool WriteExrFrame(const std::wstring& path,
     std::wstring temp = path + L".partial";
     try {
         Imf::Header header(width, height);
-        header.compression() = Imf::ZIP_COMPRESSION;
+        header.compression() = ExrCompressionType(compression);
+        header.dwaCompressionLevel() = static_cast<float>(dwaLevel);
         header.channels().insert("R", Imf::Channel(Imf::HALF));
         header.channels().insert("G", Imf::Channel(Imf::HALF));
         header.channels().insert("B", Imf::Channel(Imf::HALF));

@@ -5,6 +5,7 @@
 
 #include "../../config/encoder_config.h"
 #include "../../encoder/encoder_controller.h"
+#include "../../config/templates.h"
 #include "../../encoder/exr_writer.h"
 
 HINSTANCE g_hInst = NULL;
@@ -22,20 +23,21 @@ struct Combo {
 };
 
 int main() {
-    std::cout << "[Test 1] Presets and validation..." << std::endl;
+    std::cout << "[Test 1] Templates and validation..." << std::endl;
+    std::vector<EncoderTemplate> builtins = GetBuiltinTemplates();
+    assert(builtins.size() == 4);
     EncoderConfig cfg;
-    cfg.ApplyPreset(PresetType::HighQualityH264);
-    assert(cfg.format == L"h264" && cfg.container == L"mp4");
-    cfg.ApplyPreset(PresetType::HighQualityHEVC);
-    assert(cfg.format == L"hevc");
-    cfg.ApplyPreset(PresetType::HighQualityAV1);
-    assert(cfg.format == L"av1");
-    cfg.ApplyPreset(PresetType::Editing);
-    assert(cfg.format == L"prores422hq" && cfg.container == L"mov");
-    cfg.ApplyPreset(PresetType::Transparent);
+    ApplyTemplate(cfg, builtins[0].settings);
+    assert(cfg.format == L"h264" && cfg.container == L"mp4" && cfg.bitrate_mbps == 15 && cfg.bitrate_mode == L"vbr");
+    assert(TemplateMatches(cfg, builtins[0].settings) && !TemplateMatches(cfg, builtins[1].settings));
+    ApplyTemplate(cfg, builtins[1].settings);
+    assert(cfg.format == L"prores422" && cfg.container == L"mov");
+    ApplyTemplate(cfg, builtins[2].settings);
     assert(cfg.alpha_enabled && cfg.alpha_format == L"prores4444" && cfg.container == L"mov");
-    cfg.ApplyPreset(PresetType::PNGSequence);
-    assert(cfg.format == L"png" && cfg.container == L"png");
+    ApplyTemplate(cfg, builtins[3].settings);
+    assert(cfg.format == L"png" && cfg.container == L"png" && !cfg.alpha_enabled);
+    cfg.compression_level = 9;
+    assert(!TemplateMatches(cfg, builtins[3].settings));
 
     EncoderConfig legacy;
     legacy.format = L"ffv1";
@@ -54,13 +56,15 @@ int main() {
     saved.format = L"exr";
     saved.alpha_enabled = true;
     saved.alpha_format = L"prores4444xq";
-    saved.crf = 22;
+    saved.bitrate_mbps = 22;
+    saved.exr_compression = L"dwab";
     saved.Save(testIni);
     EncoderConfig loaded;
     loaded.Load(testIni);
     assert(loaded.format == L"exr");
     assert(loaded.alpha_format == L"prores4444xq");
-    assert(loaded.crf == 22);
+    assert(loaded.bitrate_mbps == 22);
+    assert(loaded.exr_compression == L"dwab");
     DeleteFileW(testIni.c_str());
     assert(EncoderController::DigitCount(150) == 3);
     std::cout << "-> passed." << std::endl;
@@ -147,8 +151,8 @@ int main() {
         frame[i * 4 + 2] = 255;
         frame[i * 4 + 3] = static_cast<BYTE>(i * 17);
     }
-    assert(WriteExrFrame(L"exr_test_rgba.exr", frame.data(), 4, 4, 16, L"bgra", false, true));
-    assert(WriteExrFrame(L"exr_test_rgb.exr", frame.data(), 4, 4, 16, L"bgra", true, false));
+    assert(WriteExrFrame(L"exr_test_rgba.exr", frame.data(), 4, 4, 16, L"bgra", false, true, L"zip", 45.0));
+    assert(WriteExrFrame(L"exr_test_rgb.exr", frame.data(), 4, 4, 16, L"bgra", true, false, L"zip", 45.0));
     std::cout << "-> passed." << std::endl;
 
     std::cout << "ALL SUITE TESTS PASSED SUCCESSFULLY!" << std::endl;

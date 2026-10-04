@@ -47,9 +47,12 @@ if not exist "%OBJ%\strmbase.lib" (
 
 echo Compiling shared modules...
 cl %COMMON% /W4 /Fo"%OBJ%\core\config.obj" "%SRC_CONFIG%\encoder_config.cpp" || exit /b 1
+cl %COMMON% /W4 /Fo"%OBJ%\core\templates.obj" "%SRC_CONFIG%\templates.cpp" || exit /b 1
 cl %COMMON% /W4 /Fo"%OBJ%\core\encoder.obj" "%SRC_ENCODER%\encoder_controller.cpp" || exit /b 1
+cl %COMMON% /W4 /Fo"%OBJ%\core\gpu.obj" "%SRC_ENCODER%\gpu_capabilities.cpp" || exit /b 1
 cl %COMMON% /W4 %EXR_INC% /Fo"%OBJ%\core\exr.obj" "%SRC_ENCODER%\exr_writer.cpp" || exit /b 1
 cl %COMMON% /W4 /Fo"%OBJ%\core\ui.obj" "%SRC_UI%\property_dialog.cpp" || exit /b 1
+cl %COMMON% /W4 /Fo"%OBJ%\core\template_manager.obj" "%SRC_UI%\template_manager.cpp" || exit /b 1
 rc /nologo /c65001 /fo"%OBJ%\core\encoder_ui.res" "%SRC_UI%\encoder_ui.rc" || exit /b 1
 rc /nologo /fo"%OBJ%\core\version.res" "%ROOT%native-filter\version.rc" || exit /b 1
 
@@ -57,15 +60,17 @@ echo Building native DirectShow filter DLL...
 cl %COMMON% /W4 /Fo"%OBJ%\core\ffmpeg_encoder.obj" "%SRC_FILTER%\ffmpeg_encoder.cpp" || exit /b 1
 cl %COMMON% /W4 /Fo"%OBJ%\core\dll.obj" "%SRC_FILTER%\dll.cpp" || exit /b 1
 cl %COMMON% /W4 /Fo"%OBJ%\core\mmd_host.obj" "%SRC_FILTER%\mmd_host.cpp" || exit /b 1
+cl %COMMON% /W4 /Fo"%OBJ%\core\null_sink.obj" "%SRC_FILTER%\null_stream_sink.cpp" || exit /b 1
+cl %COMMON% /W4 /Fo"%OBJ%\core\intermediate_avi.obj" "%SRC_FILTER%\intermediate_avi.cpp" || exit /b 1
 
 link /nologo /DLL /MACHINE:X64 /DYNAMICBASE /NXCOMPAT /GUARD:CF /OPT:REF /OPT:ICF ^
   /OUT:"%DIST%\MMDirectEncoder.dll" /PDB:"%OBJ%\MMDirectEncoder.pdb" ^
   /IMPLIB:"%OBJ%\MMDirectEncoder.lib" ^
   /DEF:"%ROOT%native-filter\ffmpeg_encoder.def" ^
-  "%OBJ%\core\config.obj" "%OBJ%\core\encoder.obj" "%OBJ%\core\exr.obj" "%OBJ%\core\ui.obj" ^
-  "%OBJ%\core\ffmpeg_encoder.obj" "%OBJ%\core\dll.obj" "%OBJ%\core\mmd_host.obj" ^
+  "%OBJ%\core\config.obj" "%OBJ%\core\templates.obj" "%OBJ%\core\encoder.obj" "%OBJ%\core\gpu.obj" "%OBJ%\core\exr.obj" "%OBJ%\core\ui.obj" "%OBJ%\core\template_manager.obj" ^
+  "%OBJ%\core\ffmpeg_encoder.obj" "%OBJ%\core\dll.obj" "%OBJ%\core\mmd_host.obj" "%OBJ%\core\null_sink.obj" "%OBJ%\core\intermediate_avi.obj" ^
   "%OBJ%\core\encoder_ui.res" "%OBJ%\core\version.res" ^
-  "%OBJ%\strmbase.lib" strmiids.lib comctl32.lib uxtheme.lib shell32.lib shlwapi.lib ^
+  "%OBJ%\strmbase.lib" strmiids.lib comctl32.lib comdlg32.lib uxtheme.lib shell32.lib shlwapi.lib ^
   winmm.lib ole32.lib oleaut32.lib user32.lib gdi32.lib advapi32.lib dxgi.lib %EXR_LIBS%
 if errorlevel 1 exit /b 1
 
@@ -73,9 +78,9 @@ echo Building standalone config executable...
 cl %COMMON% /W4 /Fo"%OBJ%\core\standalone.obj" "%SRC_UI%\standalone_config.cpp" || exit /b 1
 link /nologo /SUBSYSTEM:WINDOWS /MACHINE:X64 /DYNAMICBASE /NXCOMPAT /GUARD:CF ^
   /OUT:"%DIST%\MMDirectEncoderConfig.exe" /PDB:"%OBJ%\MMDirectEncoderConfig.pdb" ^
-  "%OBJ%\core\config.obj" "%OBJ%\core\encoder.obj" "%OBJ%\core\exr.obj" "%OBJ%\core\ui.obj" ^
+  "%OBJ%\core\config.obj" "%OBJ%\core\templates.obj" "%OBJ%\core\encoder.obj" "%OBJ%\core\gpu.obj" "%OBJ%\core\exr.obj" "%OBJ%\core\ui.obj" "%OBJ%\core\template_manager.obj" ^
   "%OBJ%\core\standalone.obj" "%OBJ%\core\encoder_ui.res" ^
-  comctl32.lib uxtheme.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib user32.lib gdi32.lib advapi32.lib dxgi.lib %EXR_LIBS%
+  comctl32.lib comdlg32.lib uxtheme.lib shell32.lib shlwapi.lib ole32.lib oleaut32.lib user32.lib gdi32.lib advapi32.lib dxgi.lib %EXR_LIBS%
 if errorlevel 1 exit /b 1
 
 if not exist "%DIST%\bin\ffmpeg.exe" (
@@ -107,7 +112,7 @@ cl /nologo /O2 /MT /W4 /EHsc /std:c++17 /permissive- /utf-8 ^
   /D_UNICODE /DUNICODE /D_WIN32_WINNT=0x0601 /DWINVER=0x0601 ^
   /I"%SRC_CONFIG%" /I"%SRC_ENCODER%" /Fo"%OBJ%\tests\test_suite.obj" ^
   "%ROOT%native-filter\tests\test_encoder_suite.cpp" ^
-  "%OBJ%\core\config.obj" "%OBJ%\core\encoder.obj" "%OBJ%\core\exr.obj" ^
+  "%OBJ%\core\config.obj" "%OBJ%\core\templates.obj" "%OBJ%\core\encoder.obj" "%OBJ%\core\gpu.obj" "%OBJ%\core\exr.obj" ^
   /Fe:"%OBJ%\tests\test_encoder_suite.exe" shell32.lib ole32.lib advapi32.lib dxgi.lib /link %EXR_LIBS%
 if errorlevel 1 exit /b 1
 

@@ -1,5 +1,6 @@
 #include "encoder_controller.h"
 #include "exr_writer.h"
+#include "gpu_capabilities.h"
 #include "win_util.h"
 
 #include <chrono>
@@ -9,7 +10,6 @@
 #include <sstream>
 #include <algorithm>
 #include <cmath>
-#include <dxgi.h>
 
 namespace {
     void AppendQuoted(std::wstring& s, const std::wstring& arg) {
@@ -64,44 +64,19 @@ namespace {
         return 0;
     }
 
-    struct DxgiGpuVendors {
-        bool has_nvidia = false;
-        bool has_intel = false;
-        bool has_amd = false;
-    };
-
-    DxgiGpuVendors DetectDxgiVendors() {
-        DxgiGpuVendors v;
-        IDXGIFactory* pFactory = nullptr;
-        if (FAILED(CreateDXGIFactory(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&pFactory))) || !pFactory) {
-            v.has_nvidia = true;
-            v.has_intel = true;
-            v.has_amd = true;
-            return v;
-        }
-        IDXGIAdapter* pAdapter = nullptr;
-        UINT i = 0;
-        while (pFactory->EnumAdapters(i, &pAdapter) != DXGI_ERROR_NOT_FOUND) {
-            if (pAdapter) {
-                DXGI_ADAPTER_DESC desc;
-                if (SUCCEEDED(pAdapter->GetDesc(&desc))) {
-                    if (desc.VendorId == 0x10DE) v.has_nvidia = true;
-                    else if (desc.VendorId == 0x8086) v.has_intel = true;
-                    else if (desc.VendorId == 0x1002) v.has_amd = true;
-                }
-                pAdapter->Release();
-            }
-            i++;
-        }
-        pFactory->Release();
-
-        if (!v.has_nvidia && !v.has_intel && !v.has_amd) {
-            v.has_nvidia = true;
-            v.has_intel = true;
-            v.has_amd = true;
-        }
-        return v;
+    int LevelIndex(int level) {
+        return (std::max)(0, (std::min)(9, level));
     }
+
+    std::wstring Mbps(int mbps) {
+        return std::to_wstring(mbps) + L"M";
+    }
+
+    int PngZlibLevel(int level) {
+        static const int table[] = { 0, 1, 2, 3, 4, 6, 7, 8, 9, 9 };
+        return table[LevelIndex(level)];
+    }
+
 }
 
 bool EncoderController::StartProcess(const std::wstring& command, HANDLE hIn, HANDLE hOut, HANDLE hErr,
@@ -203,15 +178,14 @@ bool EncoderController::ExecuteCommand(const std::wstring& command, DWORD timeou
 
 bool EncoderController::ProbeCodec(const std::wstring& ffmpegPath,
                                    const std::wstring& codec,
+                                   const std::wstring& initArgs,
                                    const std::wstring& preset,
                                    const std::wstring& pixfmt,
                                    std::string* outError) {
     std::wstring cmd;
     AppendQuoted(cmd, ffmpegPath);
     cmd += L" -hide_banner -loglevel error -nostdin";
-    if (codec.find(L"qsv") != std::wstring::npos) {
-        cmd += L" -init_hw_device qsv=hw -filter_hw_device hw";
-    }
+    cmd += initArgs;
     cmd += L" -f lavfi -i color=c=black:s=256x256:d=0.1 -frames:v 1 -c:v ";
     cmd += codec;
     if (!preset.empty()) {
@@ -227,76 +201,9 @@ bool EncoderController::ProbeCodec(const std::wstring& ffmpegPath,
     return ExecuteCommand(cmd, 15000, outError);
 }
 
-EncoderCapabilities EncoderController::ProbeCapabilities(const std::wstring& ffmpegPath) {
-    EncoderCapabilities caps;
-    std::wstring resolvedFfmpeg = EncoderConfig::ResolveExecutable(L"ffmpeg", ffmpegPath);
-
-    DxgiGpuVendors gpus = DetectDxgiVendors();
-    caps.has_nvidia = gpus.has_nvidia;
-    caps.has_intel = gpus.has_intel;
-    caps.has_amd = gpus.has_amd;
-
-    if (caps.has_nvidia) {
-        caps.nvenc_h264 = ProbeCodec(resolvedFfmpeg, L"h264_nvenc", L"p4", L"yuv420p");
-        caps.nvenc_hevc = ProbeCodec(resolvedFfmpeg, L"hevc_nvenc", L"p4", L"yuv420p");
-        caps.nvenc_av1  = ProbeCodec(resolvedFfmpeg, L"av1_nvenc", L"p4", L"yuv420p");
-    }
-
-    if (caps.has_intel) {
-        caps.qsv_h264 = ProbeCodec(resolvedFfmpeg, L"h264_qsv", L"medium", L"nv12");
-        caps.qsv_hevc = ProbeCodec(resolvedFfmpeg, L"hevc_qsv", L"medium", L"nv12");
-        caps.qsv_av1  = ProbeCodec(resolvedFfmpeg, L"av1_qsv", L"medium", L"nv12");
-    }
-
-    if (caps.has_amd) {
-        caps.amf_h264 = ProbeCodec(resolvedFfmpeg, L"h264_amf", L"balanced", L"yuv420p");
-        caps.amf_hevc = ProbeCodec(resolvedFfmpeg, L"hevc_amf", L"balanced", L"yuv420p");
-        caps.amf_av1  = ProbeCodec(resolvedFfmpeg, L"av1_amf", L"balanced", L"yuv420p");
-    }
-
-    return caps;
-}
-
 namespace {
-    std::wstring CapabilitySignature(const std::wstring& ffmpegPath) {
-        std::wostringstream oss;
-        oss << ffmpegPath;
-        WIN32_FILE_ATTRIBUTE_DATA fad;
-        if (GetFileAttributesExW(ffmpegPath.c_str(), GetFileExInfoStandard, &fad)) {
-            oss << L"|" << fad.ftLastWriteTime.dwHighDateTime << L"." << fad.ftLastWriteTime.dwLowDateTime
-                << L"|" << fad.nFileSizeLow;
-        }
-        IDXGIFactory* pFactory = nullptr;
-        if (SUCCEEDED(CreateDXGIFactory(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&pFactory))) && pFactory) {
-            IDXGIAdapter* pAdapter = nullptr;
-            for (UINT i = 0; pFactory->EnumAdapters(i, &pAdapter) != DXGI_ERROR_NOT_FOUND; ++i) {
-                if (!pAdapter) continue;
-                DXGI_ADAPTER_DESC desc;
-                if (SUCCEEDED(pAdapter->GetDesc(&desc))) {
-                    oss << L"|" << std::hex << desc.VendorId << L":" << desc.DeviceId << std::dec;
-                }
-                pAdapter->Release();
-            }
-            pFactory->Release();
-        }
-        return oss.str();
-    }
-
     bool Contains(const std::wstring& s, const wchar_t* part) {
         return s.find(part) != std::wstring::npos;
-    }
-
-    bool GpuSupports(const std::wstring& codec, const std::wstring& chroma, int depth) {
-        bool nv = Contains(codec, L"nvenc");
-        if (chroma == L"yuv422p") return false;
-        if (Contains(codec, L"h264")) {
-            if (depth == 10) return false;
-            return chroma == L"yuv420p" || (chroma == L"yuv444p" && nv);
-        }
-        if (Contains(codec, L"hevc")) {
-            return chroma == L"yuv420p" || (chroma == L"yuv444p" && nv);
-        }
-        return chroma == L"yuv420p";
     }
 
     std::wstring RateString(long long frameDuration, const MmdOutputInfo& mmd) {
@@ -337,50 +244,6 @@ namespace {
         swprintf_s(num, fmt, number);
         return base + num + ext;
     }
-}
-
-EncoderCapabilities EncoderController::GetCachedCapabilities(const std::wstring& ffmpegPath, bool forceRefresh) {
-    std::wstring ini = EncoderConfig::GetDefaultIniPath();
-    std::wstring resolved = EncoderConfig::ResolveExecutable(L"ffmpeg", ffmpegPath);
-    std::wstring signature = CapabilitySignature(resolved);
-    if (!forceRefresh) {
-        int cached = GetPrivateProfileIntW(L"hardware", L"cached", 0, ini.c_str());
-        wchar_t sigBuf[2048] = {};
-        GetPrivateProfileStringW(L"hardware", L"signature", L"", sigBuf, 2048, ini.c_str());
-        if (cached == 1 && signature == sigBuf) {
-            EncoderCapabilities caps;
-            caps.has_nvidia = GetPrivateProfileIntW(L"hardware", L"has_nvidia", 0, ini.c_str()) != 0;
-            caps.has_intel = GetPrivateProfileIntW(L"hardware", L"has_intel", 0, ini.c_str()) != 0;
-            caps.has_amd = GetPrivateProfileIntW(L"hardware", L"has_amd", 0, ini.c_str()) != 0;
-            caps.nvenc_h264 = GetPrivateProfileIntW(L"hardware", L"nvenc_h264", 0, ini.c_str()) != 0;
-            caps.nvenc_hevc = GetPrivateProfileIntW(L"hardware", L"nvenc_hevc", 0, ini.c_str()) != 0;
-            caps.nvenc_av1  = GetPrivateProfileIntW(L"hardware", L"nvenc_av1", 0, ini.c_str()) != 0;
-            caps.qsv_h264   = GetPrivateProfileIntW(L"hardware", L"qsv_h264", 0, ini.c_str()) != 0;
-            caps.qsv_hevc   = GetPrivateProfileIntW(L"hardware", L"qsv_hevc", 0, ini.c_str()) != 0;
-            caps.qsv_av1    = GetPrivateProfileIntW(L"hardware", L"qsv_av1", 0, ini.c_str()) != 0;
-            caps.amf_h264   = GetPrivateProfileIntW(L"hardware", L"amf_h264", 0, ini.c_str()) != 0;
-            caps.amf_hevc   = GetPrivateProfileIntW(L"hardware", L"amf_hevc", 0, ini.c_str()) != 0;
-            caps.amf_av1    = GetPrivateProfileIntW(L"hardware", L"amf_av1", 0, ini.c_str()) != 0;
-            return caps;
-        }
-    }
-
-    EncoderCapabilities caps = ProbeCapabilities(ffmpegPath);
-    WritePrivateProfileStringW(L"hardware", L"cached", L"1", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"signature", signature.c_str(), ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"has_nvidia", caps.has_nvidia ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"has_intel", caps.has_intel ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"has_amd", caps.has_amd ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"nvenc_h264", caps.nvenc_h264 ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"nvenc_hevc", caps.nvenc_hevc ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"nvenc_av1", caps.nvenc_av1 ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"qsv_h264", caps.qsv_h264 ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"qsv_hevc", caps.qsv_hevc ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"qsv_av1", caps.qsv_av1 ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"amf_h264", caps.amf_h264 ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"amf_hevc", caps.amf_hevc ? L"1" : L"0", ini.c_str());
-    WritePrivateProfileStringW(L"hardware", L"amf_av1", caps.amf_av1 ? L"1" : L"0", ini.c_str());
-    return caps;
 }
 
 int EncoderController::DigitCount(long long value) {
@@ -425,7 +288,7 @@ std::wstring EncoderController::BuildVideoArgs(const EncoderConfig& config,
 
     if (codec == L"png") {
         pix = config.alpha_enabled ? L"rgba" : L"rgb24";
-        params = L" -c:v png";
+        params = L" -c:v png -compression_level " + std::to_wstring(PngZlibLevel(config.compression_level));
     } else if (codec == L"mjpeg") {
         filters.push_back(L"scale=out_color_matrix=bt601:out_range=pc");
         filters.push_back(L"format=yuvj420p");
@@ -434,7 +297,9 @@ std::wstring EncoderController::BuildVideoArgs(const EncoderConfig& config,
     } else {
         std::wstring chroma = EncoderConfig::NormalizeChroma(config.chroma);
         bool ten = config.bit_depth == 10;
-        int quality = config.crf;
+        bool cbr = config.bitrate_mode == L"cbr";
+        std::wstring rate = Mbps(config.bitrate_mbps);
+        std::wstring peak = Mbps(config.bitrate_mbps * 2);
 
         if (codec == L"prores_ks") {
             int profile = 3;
@@ -445,30 +310,35 @@ std::wstring EncoderController::BuildVideoArgs(const EncoderConfig& config,
             params = L" -c:v prores_ks -profile:v " + std::to_wstring(profile) + L" -vendor apl0";
         } else if (codec == L"libvpx-vp9") {
             pix = config.alpha_enabled ? L"yuva420p" : (ten ? chroma + L"10le" : chroma);
-            params = L" -c:v libvpx-vp9 -crf " + std::to_wstring(quality) + L" -b:v 0 -deadline good -cpu-used 2 -row-mt 1";
+            params = L" -c:v libvpx-vp9 -b:v " + rate;
+            params += cbr ? (L" -minrate " + rate + L" -maxrate " + rate) : (L" -maxrate " + peak);
+            params += L" -deadline good -cpu-used 2 -row-mt 1";
         } else if (Contains(codec, L"nvenc")) {
             if (chroma == L"yuv444p") pix = ten ? L"yuv444p16le" : L"yuv444p";
             else pix = ten ? L"p010le" : L"yuv420p";
-            if (quality == 0) {
-                params = L" -c:v " + codec + L" -preset p5 -tune lossless";
-            } else {
-                params = L" -c:v " + codec + L" -preset p5 -rc vbr -cq " + std::to_wstring((std::min)(quality, 51)) + L" -b:v 0";
-            }
-            if (config.lookahead > 0) {
-                params += L" -rc-lookahead " + std::to_wstring(config.lookahead);
-            }
+            params = L" -c:v " + codec + L" -preset p5";
+            params += cbr ? (L" -rc cbr -b:v " + rate + L" -bufsize " + rate)
+                          : (L" -rc vbr -b:v " + rate + L" -maxrate " + peak + L" -bufsize " + peak);
         } else if (Contains(codec, L"qsv")) {
             pix = ten ? L"p010le" : L"nv12";
-            params = L" -c:v " + codec + L" -global_quality " + std::to_wstring((std::max)(1, quality));
+            params = L" -c:v " + codec + L" -b:v " + rate;
+            params += cbr ? (L" -maxrate " + rate + L" -bufsize " + rate) : (L" -maxrate " + peak + L" -bufsize " + peak);
         } else if (Contains(codec, L"amf")) {
             pix = ten ? L"p010le" : L"yuv420p";
-            params = L" -c:v " + codec + L" -rc cqp -qp_i " + std::to_wstring(quality) + L" -qp_p " + std::to_wstring(quality);
+            params = L" -c:v " + codec;
+            params += cbr ? (L" -rc cbr -b:v " + rate + L" -bufsize " + rate)
+                          : (L" -rc vbr_peak -b:v " + rate + L" -maxrate " + peak + L" -bufsize " + peak);
+        } else if (codec == L"libsvtav1") {
+            pix = ten ? chroma + L"10le" : chroma;
+            params = L" -c:v libsvtav1 -b:v " + rate;
+            if (cbr) params += L" -svtav1-params rc=2:pred-struct=1";
         } else {
             pix = ten ? chroma + L"10le" : chroma;
-            params = L" -c:v " + codec + L" -crf " + std::to_wstring(quality);
-            if (codec == L"libx264" || codec == L"libx265") {
-                params += L" -bf " + std::to_wstring(config.b_frames);
-            }
+            params = L" -c:v " + codec + L" -b:v " + rate;
+            params += cbr ? (L" -minrate " + rate + L" -maxrate " + rate + L" -bufsize " + rate)
+                          : (L" -maxrate " + peak + L" -bufsize " + peak);
+            if (codec == L"libx264" && cbr) params += L" -x264-params nal-hrd=cbr";
+            if (codec == L"libx264" || codec == L"libx265") params += L" -bf 3";
         }
 
         std::wstring range = (config.color_range == L"pc") ? L"pc" : L"tv";
@@ -483,8 +353,8 @@ std::wstring EncoderController::BuildVideoArgs(const EncoderConfig& config,
         }
         params += L" -color_range " + range;
 
-        if (codec != L"prores_ks" && !config.gop_auto && config.gop_size > 0) {
-            params += L" -g " + std::to_wstring(config.gop_size);
+        if (codec != L"prores_ks" && config.keyframe_enabled && config.keyframe_distance > 0) {
+            params += L" -g " + std::to_wstring(config.keyframe_distance);
         }
     }
 
@@ -534,38 +404,20 @@ ExecutionPlan EncoderController::PrepareExecutionPlan(const EncoderConfig& confi
     } else if (effective == L"vp9") {
         targetCodec = L"libvpx-vp9";
     } else {
-        EncoderCapabilities caps;
+        if (effective == L"hevc") targetCodec = L"libx265";
+        else if (effective == L"av1" || effective == L"av1webm") targetCodec = L"libsvtav1";
+        else targetCodec = L"libx264";
         if (config.backend != L"cpu") {
-            caps = GetCachedCapabilities(ffmpeg);
-        }
-        struct Candidate { const wchar_t* backend; bool available; const wchar_t* codec; };
-        std::vector<Candidate> candidates;
-        std::wstring cpuCodec;
-        if (effective == L"hevc") {
-            cpuCodec = L"libx265";
-            candidates = { { L"nvidia", caps.nvenc_hevc, L"hevc_nvenc" }, { L"intel", caps.qsv_hevc, L"hevc_qsv" }, { L"amd", caps.amf_hevc, L"hevc_amf" } };
-        } else if (effective == L"av1" || effective == L"av1webm") {
-            cpuCodec = L"libsvtav1";
-            candidates = { { L"nvidia", caps.nvenc_av1, L"av1_nvenc" }, { L"intel", caps.qsv_av1, L"av1_qsv" }, { L"amd", caps.amf_av1, L"av1_amf" } };
-        } else {
-            cpuCodec = L"libx264";
-            candidates = { { L"nvidia", caps.nvenc_h264, L"h264_nvenc" }, { L"intel", caps.qsv_h264, L"h264_qsv" }, { L"amd", caps.amf_h264, L"h264_amf" } };
-        }
-        targetCodec = cpuCodec;
-        if (config.backend == L"auto") {
-            for (const auto& c : candidates) {
-                if (c.available && GpuSupports(c.codec, chroma, config.bit_depth)) {
-                    targetCodec = c.codec;
-                    targetBackend = c.backend;
-                    break;
-                }
-            }
-        } else if (config.backend != L"cpu") {
+            EncoderCapabilities caps = GetCachedGpuCapabilities(ffmpeg);
             bool found = false;
-            for (const auto& c : candidates) {
-                if (config.backend == c.backend && c.available && GpuSupports(c.codec, chroma, config.bit_depth)) {
-                    targetCodec = c.codec;
-                    targetBackend = c.backend;
+            for (const auto& g : caps.gpus) {
+                bool supported = (effective == L"hevc") ? g.hevc : ((effective == L"av1" || effective == L"av1webm") ? g.av1 : g.h264);
+                std::wstring codec = GpuCodecName(g.vendor, effective);
+                if (supported && GpuSupportsSettings(codec, chroma, config.bit_depth)) {
+                    targetCodec = codec;
+                    targetBackend = g.vendor;
+                    plan.chosen_gpu = g.name;
+                    plan.hw_init_args = g.init_args;
                     found = true;
                     break;
                 }
@@ -617,9 +469,7 @@ ExecutionPlan EncoderController::PrepareExecutionPlan(const EncoderConfig& confi
     std::wstring cmd;
     AppendQuoted(cmd, ffmpeg);
     cmd += L" -y -hide_banner -loglevel error -nostdin";
-    if (Contains(targetCodec, L"qsv")) {
-        cmd += L" -init_hw_device qsv=hw -filter_hw_device hw";
-    }
+    cmd += plan.hw_init_args;
     cmd += L" -f rawvideo -pix_fmt " + inputPixFmt;
     cmd += L" -s " + std::to_wstring(width) + L"x" + std::to_wstring(height);
     cmd += L" -r " + plan.input_rate;
@@ -759,7 +609,7 @@ bool EncoderController::RunEncoderTest(const EncoderConfig& config, std::wstring
         return false;
     }
 
-    GetCachedCapabilities(config.ffmpeg_path, true);
+    GetCachedGpuCapabilities(config.ffmpeg_path, true);
     ExecutionPlan plan = PrepareExecutionPlan(config, 256, 256, 333333, L"bgra", false, L"test.avi");
 
     std::string err;
@@ -770,16 +620,14 @@ bool EncoderController::RunEncoderTest(const EncoderConfig& config, std::wstring
         wchar_t tempDir[MAX_PATH] = {};
         GetTempPathW(MAX_PATH, tempDir);
         std::wstring testPath = std::wstring(tempDir) + L"mmdirect_encoder_test.exr";
-        ok = WriteExrFrame(testPath, frame.data(), 256, 256, 256 * 4, L"bgra", false, config.alpha_enabled);
+        ok = WriteExrFrame(testPath, frame.data(), 256, 256, 256 * 4, L"bgra", false, config.alpha_enabled, config.exr_compression, config.dwa_level);
         DeleteFileW(testPath.c_str());
         if (!ok) err = "EXR write failed";
     } else {
         std::wstring cmd;
         AppendQuoted(cmd, ffmpeg);
         cmd += L" -hide_banner -loglevel error -nostdin";
-        if (Contains(plan.chosen_codec, L"qsv")) {
-            cmd += L" -init_hw_device qsv=hw -filter_hw_device hw";
-        }
+        cmd += plan.hw_init_args;
         cmd += L" -f lavfi -i testsrc2=s=256x256:r=30:d=0.2,format=bgra";
         cmd += BuildVideoArgs(config, plan.chosen_codec, false);
         cmd += L" -frames:v 3 -f null -";
@@ -841,6 +689,9 @@ void EncoderController::WriteExportLog(const std::wstring& logDir,
     ofs << L"Result: " << result << L"\r\n";
     ofs << L"Chosen Codec: " << plan.chosen_codec << L"\r\n";
     ofs << L"Chosen Backend: " << plan.chosen_backend << L"\r\n";
+    if (!plan.chosen_gpu.empty()) {
+        ofs << L"Chosen GPU: " << plan.chosen_gpu << L"\r\n";
+    }
     ofs << L"Fallback Occurred: " << (plan.fallback_occurred ? L"Yes" : L"No") << L"\r\n";
     ofs << L"Input Resolution: " << width << L"x" << height << L"\r\n";
     ofs << L"Input Rate: " << plan.input_rate << L"\r\n";
@@ -854,6 +705,9 @@ void EncoderController::WriteExportLog(const std::wstring& logDir,
     ofs << L"Elapsed Time: " << elapsedSeconds << L" s\r\n";
     ofs << L"Exit Code: " << exitCode << L"\r\n";
     ofs << L"Output File: " << plan.primary_output_path << L"\r\n";
+    if (!plan.intermediate_avi.empty()) {
+        ofs << L"Intermediate AVI: " << plan.intermediate_avi << L"\r\n";
+    }
 
     WIN32_FILE_ATTRIBUTE_DATA fad;
     if (!plan.primary_output_path.empty() && GetFileAttributesExW(plan.primary_output_path.c_str(), GetFileExInfoStandard, &fad)) {
