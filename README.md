@@ -55,4 +55,6 @@ Windows 64bit(x64)
 
 ## ライセンス
 
-[GNU General Public License v3.0](LICENSE)
+[MIT License](LICENSE)
+
+同梱の FFmpeg（bin\ffmpeg.exe）は GPL v3 です。全文は [LICENSES/FFmpeg-GPL-3.0.txt](LICENSES/FFmpeg-GPL-3.0.txt) にあります。

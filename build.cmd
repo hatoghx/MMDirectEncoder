@@ -93,6 +93,7 @@ if exist "%DIST%\LICENSES" rmdir /s /q "%DIST%\LICENSES"
 if exist "%DIST%\LICENSE.txt" del /q "%DIST%\LICENSE.txt"
 mkdir "%DIST%\LICENSES"
 copy /y "%ROOT%LICENSES\THIRD_PARTY_NOTICES.md" "%DIST%\LICENSES\THIRD_PARTY_NOTICES.md" >nul
+copy /y "%ROOT%LICENSES\FFmpeg-GPL-3.0.txt" "%DIST%\LICENSES\FFmpeg-GPL-3.0.txt" >nul
 copy /y "%ROOT%LICENSE" "%DIST%\LICENSE" >nul
 
 echo Building tests...

@@ -61,6 +61,7 @@ Source: "{#BuildDir}\MMDirectEncoderConfig.exe"; DestDir: "{app}"; Flags: ignore
 Source: "{#BuildDir}\bin\ffmpeg.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#BuildDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\LICENSES\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
+Source: "{#BuildDir}\LICENSES\FFmpeg-GPL-3.0.txt"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{cm:SettingsShortcut}"; Filename: "{app}\MMDirectEncoderConfig.exe"; WorkingDir: "{app}"

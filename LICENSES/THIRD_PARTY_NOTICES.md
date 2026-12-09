@@ -11,9 +11,9 @@ MMDirectEncoder uses the following third-party software.
 | [OpenJPH](https://github.com/aous72/OpenJPH) | HTJ2K library vendored in OpenEXR (statically linked) | BSD-2-Clause |
 | [Microsoft DirectShow BaseClasses](https://github.com/microsoft/Windows-classic-samples) | DirectShow filter infrastructure | MIT |
 
-The bundled FFmpeg executable reports `--enable-gpl --enable-version3` and is therefore distributed under GPL v3, the same license as MMDirectEncoder. The full GPL v3 text is in `LICENSE`. Its complete build configuration can be displayed with `ffmpeg -version`.
+The bundled FFmpeg executable reports `--enable-gpl --enable-version3` and is therefore distributed under GPL v3. FFmpeg is a separate program that MMDirectEncoder starts as an external process; MMDirectEncoder itself is distributed under the MIT License in `LICENSE`. The full GPL v3 text is in `LICENSES\FFmpeg-GPL-3.0.txt`. Its complete build configuration can be displayed with `ffmpeg -version`.
 
-OpenEXR, Imath, libdeflate, OpenJPH and DirectShow BaseClasses are distributed under permissive licenses that are compatible with GPL v3. Their copyright notices and license terms follow. The exact versions of OpenEXR and Imath are fetched and built by `build_deps.cmd`.
+OpenEXR, Imath, libdeflate, OpenJPH and DirectShow BaseClasses are distributed under permissive licenses. Their copyright notices and license terms follow. The exact versions of OpenEXR and Imath are fetched and built by `build_deps.cmd`.
 
 ## OpenEXR
 
